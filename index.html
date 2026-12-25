@@ -162,7 +162,7 @@ h1{margin:0;font-size:clamp(30px,6.4vw,52px);font-weight:1000;letter-spacing:1px
    <button class="pedal" id="gasBtn"><small>⚡</small>GAS</button>
   </div>
   <div class="pill" id="speedo"><span id="speedNum">0</span><span class="lab">KM/H</span></div>
-  <div id="wheelWrap" aria-label="Steering wheel">
+  <div id="wheelWrap" aria-label="Steering wheel" style="display:none">
    <div id="wheel">
     <div class="spoke" style="transform:rotate(180deg)"></div>
     <div class="spoke" style="transform:rotate(0deg)"></div>
@@ -215,7 +215,7 @@ h1{margin:0;font-size:clamp(30px,6.4vw,52px);font-weight:1000;letter-spacing:1px
    ⚡ <b>GAS</b> (left) hold pannu — car speed aagum. Release panna slow aagum.<br>
    🛑 <b>BRAKE</b> — car stop aagum. Traffic kitta brake use pannu!<br>
    🔥 <b>NITRO</b> — extra speed, aana careful.<br>
-   🛞 <b>Steering wheel</b> (right) pidichu rotate pannu.<br>
+   📱 <b>Phone tilt</b> pannu — left/right saacha car thirumbum.<br>
    🪙 Coins collect pannu, traffic-a close-a overtake panna bonus!<br>
    🏁 Fixed 3.6 km map: City → Coast → Temple Town → Forest → Finish.<br>
    ⌨️ Keyboard: ↑ gas, ↓ brake, ←/→ steer, Shift nitro.
@@ -748,7 +748,7 @@ function update(dt){
  let steerIn=G.steer;
  if(keys.left)steerIn-=1;if(keys.right)steerIn+=1;
  steerIn=clamp(steerIn,-1,1);
- const dx=dt*2.1*speedR;
+ const dx=dt*(0.55+2.6*speedR);
  G.playerX+=dx*steerIn;
  G.playerX-=dx*speedR*playerSeg.curve*0.31; /* centrifugal */
  G.skyOff+=playerSeg.curve*speedR*dt*1.4;
@@ -783,14 +783,16 @@ function update(dt){
   findSegment(t.z).cars.push(t);
   const rel=((t.z-(G.position+PLAYER_Z))%trackLength+trackLength)%trackLength;
   const relSigned=rel>trackLength/2?rel-trackLength:rel;
-  if(G.speed>t.speed&&Math.abs(relSigned)<SEG*1.15){
+  if(Math.abs(relSigned)<SEG*1.15){
    if(overlap(G.playerX,.40,t.offset,t.type==="car"?.40:.46,1)){
+    /* solid vehicle: cannot drive over/through it */
+    if(relSigned>-SEG*.2)G.position=Math.max(0,t.z-PLAYER_Z-SEG*1.15);
+    G.speed=Math.min(G.speed,t.speed*.82);
+    G.playerX+=(G.playerX<t.offset?-1:1)*dt*1.4;
     if(G.crashCd<=0){
-     G.speed=Math.min(G.speed,t.speed*.82);
-     G.playerX+=G.playerX<t.offset?-0.16:0.16;
      G.combo=0;G.crashCd=.9;sCrash();toast("💥 CRASH! Brake use pannu!");
     }
-   }else if(!t.passed&&relSigned<0&&Math.abs(G.playerX-t.offset)<.95){
+   }else if(G.speed>t.speed&&!t.passed&&relSigned<0&&Math.abs(G.playerX-t.offset)<.95){
     t.passed=true;G.nearMiss++;G.combo++;G.comboT=4;
     const bonus=50*G.combo;G.score+=bonus;G.nitro=clamp(G.nitro+9,0,100);
     toast("😱 NEAR MISS +"+bonus);beep(880,.14,"triangle",.15,320);
@@ -901,8 +903,33 @@ function renderMissions(){
  $("missionList").innerHTML=m.map(([t,v,target])=>
   `<div class="mission">${t} — <b class="${v>=target?"done":""}">${Math.min(v,target)}/${target} ${v>=target?"✅":""}</b></div>`).join("");
 }
+
+/* phone tilt steering */
+let tiltOn=false,tiltBase=null;
+function onTilt(e){
+ if(e.gamma==null&&e.beta==null)return;
+ const landscape=Math.abs(innerWidth)>Math.abs(innerHeight);
+ let v=landscape?e.beta:e.gamma;
+ const ang=(screen.orientation&&screen.orientation.angle)||window.orientation||0;
+ if(ang===270||ang===-90)v=-v;
+ if(v==null)return;
+ if(tiltBase==null)tiltBase=v;
+ let d=v-tiltBase;
+ if(Math.abs(d)<2)d=0;
+ setWheel(clamp(d*4.2,-120,120));
+}
+async function enableTilt(){
+ tiltBase=null;
+ try{
+  if(typeof DeviceOrientationEvent!=="undefined"&&typeof DeviceOrientationEvent.requestPermission==="function"){
+   const r=await DeviceOrientationEvent.requestPermission();
+   if(r!=="granted")return;
+  }
+  if(!tiltOn){addEventListener("deviceorientation",onTilt);tiltOn=true}
+ }catch(e){}
+}
 function startRace(){
- audioInit();if(AC&&AC.state==="suspended")AC.resume();
+ enableTilt();audioInit();if(AC&&AC.state==="suspended")AC.resume();
  resetRace();hideScreens();document.body.classList.add("racing");
  G.state="countdown";G.countT=3.25;save.stats.races++;persist();
  $("countdown").style.display="block";$("countdown").textContent="3";
@@ -949,17 +976,12 @@ function setWheel(angleDeg){
 wheelWrap.addEventListener("pointerdown",e=>{
  e.preventDefault();audioInit();
  const r=wheelWrap.getBoundingClientRect();
- wheelDrag={cx:r.left+r.width/2,cy:r.top+r.height/2,
-  start:Math.atan2(e.clientY-(r.top+r.height/2),e.clientX-(r.left+r.width/2))*180/Math.PI,
-  base:G.wheelAngle};
+ wheelDrag={x:e.clientX,base:G.wheelAngle};
  wheelWrap.setPointerCapture(e.pointerId);
 });
 wheelWrap.addEventListener("pointermove",e=>{
  if(!wheelDrag)return;
- let a=Math.atan2(e.clientY-wheelDrag.cy,e.clientX-wheelDrag.cx)*180/Math.PI;
- let d=a-wheelDrag.start;
- while(d>180)d-=360;while(d<-180)d+=360;
- setWheel(wheelDrag.base+d);
+ setWheel(wheelDrag.base+(e.clientX-wheelDrag.x)*1.15);
 });
 const wheelEnd=()=>{wheelDrag=null};
 wheelWrap.addEventListener("pointerup",wheelEnd);
@@ -996,7 +1018,7 @@ let lastT=performance.now();
 function frame(now){
  const dt=clamp((now-lastT)/1000,0,1/30);lastT=now;
  /* wheel auto-centre when released */
- if(!wheelDrag&&!keys.left&&!keys.right&&Math.abs(G.wheelAngle)>0.4)
+ if(!tiltOn&&!wheelDrag&&!keys.left&&!keys.right&&Math.abs(G.wheelAngle)>0.4)
   setWheel(G.wheelAngle*Math.pow(0.12,dt));
  if(keys.left)setWheel(G.wheelAngle-260*dt);
  if(keys.right)setWheel(G.wheelAngle+260*dt);
